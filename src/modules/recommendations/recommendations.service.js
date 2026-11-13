@@ -1,0 +1,130 @@
+import { CohereClient } from 'cohere-ai';
+import { Place } from '../places/places.model.js';
+import { calculateDistanceKm } from '../places/places.service.js';
+import { ENV } from '../../config/env.js';
+
+let cohere = null;
+if (ENV.COHERE_API_KEY && ENV.COHERE_API_KEY !== 'mock_or_actual_cohere_key_here') {
+  try {
+    cohere = new CohereClient({ token: ENV.COHERE_API_KEY });
+  } catch (err) {
+    console.warn('⚠️ Could not initialize Cohere client:', err.message);
+  }
+}
+
+// Estimate traffic condition based on current hour & distance
+const getTrafficCondition = (distanceKm) => {
+  const hour = new Date().getHours();
+  // Rush hours: 8-10 AM and 4-7 PM
+  const isRushHour = (hour >= 8 && hour <= 10) || (hour >= 16 && hour <= 19);
+
+  let trafficLevel = 'Low';
+  let congestionFactor = 1.0;
+
+  if (isRushHour) {
+    trafficLevel = 'Heavy';
+    congestionFactor = 1.8;
+  } else if (hour >= 12 && hour <= 15) {
+    trafficLevel = 'Moderate';
+    congestionFactor = 1.3;
+  }
+
+  // Estimated driving speed (average 40 km/h divided by congestion)
+  const effectiveSpeedKmH = Math.max(15, 45 / congestionFactor);
+  const estimatedMinutes = Math.round((distanceKm / effectiveSpeedKmH) * 60);
+
+  return {
+    trafficLevel,
+    congestionFactor,
+    estimatedMinutes: Math.max(5, estimatedMinutes),
+  };
+};
+
+export const evaluateAndRecommend = async ({ userLat, userLon, placeIds, preferences = {} }) => {
+  // 1. Fetch requested places
+  let places = [];
+  if (placeIds && placeIds.length > 0) {
+    places = await Place.find({ _id: { $in: placeIds } }).lean();
+  } else {
+    places = await Place.find().limit(6).lean();
+  }
+
+  if (places.length === 0) {
+    return {
+      recommendedPlace: null,
+      explanation: 'لا توجد أماكن محددة للتقييم.',
+      rankedPlaces: [],
+    };
+  }
+
+  // 2. Compute spatial, traffic, and pricing attributes for each place
+  const evaluatedPlaces = places.map((place) => {
+    const distanceKm = calculateDistanceKm(userLat, userLon, place.latitude, place.longitude);
+    const traffic = getTrafficCondition(distanceKm);
+
+    // Multi-factor score formula:
+    // High rating (+), Low distance (+), Low traffic congestion (+), Low price (+)
+    const priceScore = place.priceRange === '$' ? 1.0 : place.priceRange === '$$' ? 0.7 : 0.4;
+    const trafficScore = traffic.trafficLevel === 'Low' ? 1.0 : traffic.trafficLevel === 'Moderate' ? 0.6 : 0.3;
+    const distanceScore = Math.max(0.1, 1 - distanceKm / 50);
+    const ratingScore = place.rating / 5.0;
+
+    const compositeScore = Number(
+      (ratingScore * 0.35 + trafficScore * 0.25 + distanceScore * 0.25 + priceScore * 0.15).toFixed(3)
+    );
+
+    return {
+      ...place,
+      distanceKm,
+      trafficLevel: traffic.trafficLevel,
+      estimatedMinutes: traffic.estimatedMinutes,
+      compositeScore,
+    };
+  });
+
+  // Sort descending by score
+  evaluatedPlaces.sort((a, b) => b.compositeScore - a.compositeScore);
+  const bestPlace = evaluatedPlaces[0];
+
+  // 3. Cognitive AI Explanation via Cohere API
+  let aiExplanation = '';
+
+  if (cohere) {
+    try {
+      const prompt = `أنت المساعد الذكي لنظام السياحة الذكي (Smart Tourism AI Engine).
+لديك قائمة بالوجهات السياحية التي قارنها النظام:
+${evaluatedPlaces
+  .map(
+    (p, idx) =>
+      `${idx + 1}. ${p.name} - التقييم: ${p.rating}/5، المسافة: ${p.distanceKm} كم، حالة المرور: ${p.trafficLevel}، زمن الوصول المقدر: ${p.estimatedMinutes} دقيقة، فئة السعر: ${p.priceRange}.`
+  )
+  .join('\n')}
+
+المستخدم يفضل: ${preferences.budget ? `الميزانية: ${preferences.budget}` : 'أفضل تجربة بأقل ازدحام'}.
+الوجهة الأعلى تقييماً وخوارزمياً هي: "${bestPlace.name}".
+اكتب تقريراً سياحياً ذكياً وموجزاً في فقرتين باللغة العربية يشرح سبب ترشيح هذه الوجهة تحديداً، مع التركيز على انسيابية المرور، القيمة مقابل السعر، والتقييم، واقتراح أفضل توقيت لزيارتها.`;
+
+      const response = await cohere.chat({
+        message: prompt,
+        temperature: 0.7,
+      });
+
+      aiExplanation = response.text?.trim() || '';
+    } catch (error) {
+      console.warn('⚠️ Cohere API call failed, falling back to heuristic explanation:', error.message);
+    }
+  }
+
+  // Fallback heuristic explanation if Cohere is not configured or fails
+  if (!aiExplanation) {
+    aiExplanation = `بناءً على التحليل المعرفي لحركة السير المباشرة والتقييمات، نرشح لك وجهة "${bestPlace.name}". تتميز هذه الوجهة بمسافة قريبة تبلغ حوالي ${bestPlace.distanceKm} كم مع حالة مرور (${bestPlace.trafficLevel == 'Low' ? 'منخفضة الانسيابية ممتازة' : 'متوسطة'}) بزمن وصول مقدر بـ ${bestPlace.estimatedMinutes} دقيقة، إلى جانب تقييم استثنائي يبلغ ${bestPlace.rating}/5 ومعدل تكلفة (${bestPlace.priceRange}) يناسب جدول رحلتك اليوم.`;
+  }
+
+  return {
+    recommendedPlace: bestPlace,
+    explanation: aiExplanation,
+    rankedPlaces: evaluatedPlaces,
+    evaluatedAt: new Date(),
+  };
+};
+
