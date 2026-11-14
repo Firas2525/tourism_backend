@@ -2,7 +2,7 @@ import jwt from 'jsonwebtoken';
 import { ENV } from '../config/env.js';
 import { ApiError } from '../utils/apiError.js';
 import { HTTP_STATUS } from '../constants/httpStatusCodes.js';
-import { User } from '../modules/users/users.model.js';
+import { query } from '../config/db.js';
 
 export const protect = async (req, res, next) => {
   let token;
@@ -16,7 +16,9 @@ export const protect = async (req, res, next) => {
 
   try {
     const decoded = jwt.verify(token, ENV.JWT_SECRET);
-    const currentUser = await User.findById(decoded.id).select('-password');
+    const { rows } = await query('SELECT id, name, email, role, phone, latitude, longitude FROM users WHERE id = $1', [decoded.id]);
+    const currentUser = rows[0];
+
     if (!currentUser) {
       return next(new ApiError('The user belonging to this token no longer exists.', HTTP_STATUS.UNAUTHORIZED));
     }
@@ -36,4 +38,3 @@ export const restrictTo = (...roles) => {
     next();
   };
 };
-

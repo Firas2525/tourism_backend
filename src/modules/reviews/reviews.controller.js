@@ -5,7 +5,8 @@ import * as reviewsService from './reviews.service.js';
 
 export const createReview = asyncHandler(async (req, res) => {
   const { placeId, rating, comment } = req.body;
-  const review = await reviewsService.addReview(req.user._id, placeId, Number(rating), comment);
+  const userId = req.user.id || req.user._id;
+  const review = await reviewsService.addReview(userId, placeId, Number(rating), comment);
   return ApiResponse.success(res, review, 'Review added successfully', HTTP_STATUS.CREATED);
 });
 

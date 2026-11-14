@@ -1,85 +1,71 @@
 import QRCode from 'qrcode';
 import crypto from 'crypto';
-import { Booking } from './bookings.model.js';
-import { Payment } from '../payments/payments.model.js';
-import { Ticket } from '../tickets/tickets.model.js';
-import { Place } from '../places/places.model.js';
-import { ApiError } from '../../utils/apiError.js';
-import { HTTP_STATUS } from '../../constants/httpStatusCodes.js';
+import { query } from '../../config/db.js';
+import { getPlaceById } from '../places/places.service.js';
 
 export const createBookingAndPay = async ({
   userId,
   placeId,
   visitDate,
-  numberOfPersons,
+  numberOfPersons = 1,
   paymentMethod = 'credit_card',
 }) => {
-  const place = await Place.findById(placeId);
-  if (!place) {
-    throw new ApiError('Place not found', HTTP_STATUS.NOT_FOUND);
-  }
+  const numericPlaceId = parseInt(placeId);
+  const place = await getPlaceById(numericPlaceId);
 
   const totalAmount = place.ticketPrice * numberOfPersons;
-
-  // 1. Process payment (simulated instant authorization with transaction hash)
   const transactionId = 'TXN-' + crypto.randomBytes(6).toString('hex').toUpperCase();
-  
-  // 2. Create Booking
-  const booking = await Booking.create({
-    userId,
-    placeId,
-    visitDate,
-    numberOfPersons,
-    totalAmount,
-    status: 'confirmed',
-  });
 
-  // 3. Create Payment record
-  const payment = await Payment.create({
-    bookingId: booking._id,
-    userId,
-    amount: totalAmount,
-    paymentMethod,
-    status: 'completed',
-    transactionId,
-  });
+  // 1. Create Booking
+  const { rows: bookingRows } = await query(
+    `INSERT INTO bookings (user_id, place_id, visit_date, number_of_persons, total_amount, status)
+     VALUES ($1, $2, $3, $4, $5, 'confirmed')
+     RETURNING id, user_id AS "userId", place_id AS "placeId", booking_date AS "bookingDate", visit_date AS "visitDate", number_of_persons AS "numberOfPersons", total_amount AS "totalAmount", status`,
+    [userId, numericPlaceId, visitDate, numberOfPersons, totalAmount]
+  );
+  const booking = bookingRows[0];
 
-  // 4. Generate Ticket with Cryptographic QR Token
+  // 2. Create Payment record
+  const { rows: paymentRows } = await query(
+    `INSERT INTO payments (booking_id, user_id, amount, payment_method, status, transaction_id)
+     VALUES ($1, $2, $3, $4, 'completed', $5)
+     RETURNING id, booking_id AS "bookingId", user_id AS "userId", amount, payment_date AS "paymentDate", payment_method AS "paymentMethod", status, transaction_id AS "transactionId"`,
+    [booking.id, userId, totalAmount, paymentMethod, transactionId]
+  );
+  const payment = paymentRows[0];
+
+  // 3. Generate Ticket with Cryptographic QR Token
   const ticketNumber = 'TKT-' + Math.floor(100000 + Math.random() * 900000);
   const securePayload = {
     ticketNumber,
-    bookingId: booking._id.toString(),
-    userId: userId.toString(),
-    placeId: placeId.toString(),
+    bookingId: booking.id,
+    userId,
+    placeId: numericPlaceId,
     visitDate,
     persons: numberOfPersons,
     issuedAt: new Date().toISOString(),
   };
 
   const qrCodeData = JSON.stringify(securePayload);
-  // Generate base64 QR Code image
   const qrImageBase64 = await QRCode.toDataURL(qrCodeData, {
     errorCorrectionLevel: 'H',
     width: 320,
     margin: 2,
   });
 
-  const ticket = await Ticket.create({
-    bookingId: booking._id,
-    userId,
-    placeId,
-    ticketNumber,
-    visitDate,
-    numberOfPersons,
-    status: 'valid',
-    qrCodeData,
-  });
+  const { rows: ticketRows } = await query(
+    `INSERT INTO tickets (booking_id, user_id, place_id, ticket_number, visit_date, number_of_persons, status, qr_code_data)
+     VALUES ($1, $2, $3, $4, $5, $6, 'valid', $7)
+     RETURNING id, booking_id AS "bookingId", user_id AS "userId", place_id AS "placeId", ticket_number AS "ticketNumber", visit_date AS "visitDate", number_of_persons AS "numberOfPersons", status, qr_code_data AS "qrCodeData"`,
+    [booking.id, userId, numericPlaceId, ticketNumber, visitDate, numberOfPersons, qrCodeData]
+  );
+  const ticket = ticketRows[0];
 
   return {
     booking,
     payment,
     ticket: {
-      ...ticket.toObject(),
+      ...ticket,
       qrImageBase64,
     },
     place,
@@ -87,15 +73,37 @@ export const createBookingAndPay = async ({
 };
 
 export const getUserBookings = async (userId) => {
-  return await Booking.find({ userId })
-    .populate('placeId')
-    .sort({ createdAt: -1 });
+  const { rows } = await query(
+    `SELECT 
+      b.id, b.user_id AS "userId", b.place_id AS "placeId", 
+      b.booking_date AS "bookingDate", b.visit_date AS "visitDate", 
+      b.number_of_persons AS "numberOfPersons", b.total_amount AS "totalAmount", 
+      b.status,
+      row_to_json(p.*) AS "placeId"
+     FROM bookings b
+     JOIN (
+       SELECT id, name, category, ticket_price AS "ticketPrice" FROM places
+     ) p ON b.place_id = p.id
+     WHERE b.user_id = $1
+     ORDER BY b.booking_date DESC`,
+    [userId]
+  );
+  return rows;
 };
 
 export const getAllBookings = async () => {
-  return await Booking.find()
-    .populate('userId', 'name email phone')
-    .populate('placeId', 'name category ticketPrice')
-    .sort({ createdAt: -1 });
+  const { rows } = await query(
+    `SELECT 
+      b.id, b.user_id AS "userId", b.place_id AS "placeId", 
+      b.booking_date AS "bookingDate", b.visit_date AS "visitDate", 
+      b.number_of_persons AS "numberOfPersons", b.total_amount AS "totalAmount", 
+      b.status,
+      json_build_object('name', u.name, 'email', u.email, 'phone', u.phone) AS "userId",
+      json_build_object('name', p.name, 'category', p.category, 'ticketPrice', p.ticket_price) AS "placeId"
+     FROM bookings b
+     JOIN users u ON b.user_id = u.id
+     JOIN places p ON b.place_id = p.id
+     ORDER BY b.booking_date DESC`
+  );
+  return rows;
 };
-

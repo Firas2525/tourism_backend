@@ -5,8 +5,10 @@ import * as bookingsService from './bookings.service.js';
 
 export const createBooking = asyncHandler(async (req, res) => {
   const { placeId, visitDate, numberOfPersons, paymentMethod } = req.body;
+  const userId = req.user.id || req.user._id;
+
   const result = await bookingsService.createBookingAndPay({
-    userId: req.user._id,
+    userId,
     placeId,
     visitDate,
     numberOfPersons: Number(numberOfPersons) || 1,
@@ -17,7 +19,8 @@ export const createBooking = asyncHandler(async (req, res) => {
 });
 
 export const getMyBookings = asyncHandler(async (req, res) => {
-  const bookings = await bookingsService.getUserBookings(req.user._id);
+  const userId = req.user.id || req.user._id;
+  const bookings = await bookingsService.getUserBookings(userId);
   return ApiResponse.success(res, bookings, 'User bookings retrieved successfully');
 });
 

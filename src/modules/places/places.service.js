@@ -1,4 +1,4 @@
-import { Place } from './places.model.js';
+import { query } from '../../config/db.js';
 import { ApiError } from '../../utils/apiError.js';
 import { HTTP_STATUS } from '../../constants/httpStatusCodes.js';
 
@@ -17,21 +17,46 @@ export const calculateDistanceKm = (lat1, lon1, lat2, lon2) => {
   return Number((R * c).toFixed(2));
 };
 
+const BASE_PLACE_SELECT = `
+  SELECT 
+    id, 
+    name, 
+    description, 
+    category, 
+    rating, 
+    price_range AS "priceRange", 
+    ticket_price AS "ticketPrice", 
+    latitude, 
+    longitude, 
+    opening_hours AS "openingHours", 
+    images, 
+    featured, 
+    created_at AS "createdAt"
+  FROM places
+`;
+
 export const getAllPlaces = async (filters = {}) => {
-  const query = {};
-  if (filters.category) query.category = filters.category;
-  if (filters.search) {
-    query.$or = [
-      { name: { $regex: filters.search, $options: 'i' } },
-      { description: { $regex: filters.search, $options: 'i' } },
-    ];
+  let sql = `${BASE_PLACE_SELECT} WHERE 1=1`;
+  const params = [];
+
+  if (filters.category) {
+    params.push(filters.category);
+    sql += ` AND category = $${params.length}`;
   }
-  return await Place.find(query).sort({ rating: -1 });
+
+  if (filters.search) {
+    params.push(`%${filters.search}%`);
+    sql += ` AND (name ILIKE $${params.length} OR description ILIKE $${params.length})`;
+  }
+
+  sql += ' ORDER BY rating DESC';
+  const { rows } = await query(sql, params);
+  return rows;
 };
 
 export const getNearbyPlaces = async (userLat, userLon, maxDistanceKm = 50) => {
-  const allPlaces = await Place.find().lean();
-  
+  const { rows: allPlaces } = await query(`${BASE_PLACE_SELECT}`);
+
   const placesWithDistance = allPlaces.map((place) => {
     const distanceKm = calculateDistanceKm(userLat, userLon, place.latitude, place.longitude);
     return {
@@ -46,30 +71,85 @@ export const getNearbyPlaces = async (userLat, userLon, maxDistanceKm = 50) => {
 };
 
 export const getPlaceById = async (id) => {
-  const place = await Place.findById(id);
-  if (!place) {
+  const { rows } = await query(`${BASE_PLACE_SELECT} WHERE id = $1`, [id]);
+  if (rows.length === 0) {
     throw new ApiError('Place not found', HTTP_STATUS.NOT_FOUND);
   }
-  return place;
+  return rows[0];
 };
 
-export const createPlace = async (placeData) => {
-  return await Place.create(placeData);
+export const createPlace = async ({
+  name,
+  description,
+  category = 'Historical',
+  rating = 4.5,
+  priceRange = '$$',
+  ticketPrice = 50,
+  latitude,
+  longitude,
+  openingHours = '09:00 AM - 08:00 PM',
+  images = [],
+  featured = false,
+}) => {
+  const { rows } = await query(
+    `INSERT INTO places 
+      (name, description, category, rating, price_range, ticket_price, latitude, longitude, opening_hours, images, featured)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+     RETURNING 
+      id, name, description, category, rating, 
+      price_range AS "priceRange", ticket_price AS "ticketPrice", 
+      latitude, longitude, opening_hours AS "openingHours", 
+      images, featured, created_at AS "createdAt"`,
+    [
+      name,
+      description,
+      category,
+      rating,
+      priceRange,
+      ticketPrice,
+      latitude,
+      longitude,
+      openingHours,
+      images,
+      featured,
+    ]
+  );
+  return rows[0];
 };
 
-export const updatePlace = async (id, placeData) => {
-  const place = await Place.findByIdAndUpdate(id, placeData, { new: true, runValidators: true });
-  if (!place) {
-    throw new ApiError('Place not found', HTTP_STATUS.NOT_FOUND);
-  }
-  return place;
+export const updatePlace = async (id, data) => {
+  const place = await getPlaceById(id);
+  const updated = { ...place, ...data };
+
+  const { rows } = await query(
+    `UPDATE places 
+     SET name = $1, description = $2, category = $3, rating = $4, price_range = $5, ticket_price = $6, latitude = $7, longitude = $8, opening_hours = $9
+     WHERE id = $10
+     RETURNING 
+      id, name, description, category, rating, 
+      price_range AS "priceRange", ticket_price AS "ticketPrice", 
+      latitude, longitude, opening_hours AS "openingHours", 
+      images, featured, created_at AS "createdAt"`,
+    [
+      updated.name,
+      updated.description,
+      updated.category,
+      updated.rating,
+      updated.priceRange,
+      updated.ticketPrice,
+      updated.latitude,
+      updated.longitude,
+      updated.openingHours,
+      id,
+    ]
+  );
+  return rows[0];
 };
 
 export const deletePlace = async (id) => {
-  const place = await Place.findByIdAndDelete(id);
-  if (!place) {
+  const { rowCount } = await query('DELETE FROM places WHERE id = $1', [id]);
+  if (rowCount === 0) {
     throw new ApiError('Place not found', HTTP_STATUS.NOT_FOUND);
   }
-  return place;
+  return true;
 };
-

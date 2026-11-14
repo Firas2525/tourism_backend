@@ -1,10 +1,10 @@
 import app from './app.js';
-import { connectDB } from './config/db.js';
+import { initDB } from './config/db.js';
 import { ENV } from './config/env.js';
 
 const startServer = async () => {
-  // Connect to MongoDB
-  await connectDB();
+  // Initialize Neon PostgreSQL and seed data if needed
+  await initDB();
 
   // Listen on PORT
   const server = app.listen(ENV.PORT, () => {
@@ -12,6 +12,7 @@ const startServer = async () => {
     console.log(`🚀 Smart Tourism Backend Server is running!`);
     console.log(`📡 URL: http://localhost:${ENV.PORT}`);
     console.log(`🏥 Health Check: http://localhost:${ENV.PORT}/health`);
+    console.log(`🐘 Database: Neon Serverless PostgreSQL`);
     console.log(`⚙️  Environment: ${ENV.NODE_ENV}`);
     console.log(`🤖 AI Engine: Cohere NLP API ready`);
     console.log(`===============================================`);
@@ -30,4 +31,3 @@ const startServer = async () => {
 };
 
 startServer();
-

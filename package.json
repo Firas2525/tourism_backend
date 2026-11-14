@@ -1,7 +1,7 @@
 {
   "name": "tourism_backend",
   "version": "1.0.0",
-  "description": "Smart Tourism Recommendation and Reservation System Backend API powered by Node.js, Express, MongoDB & Cohere AI",
+  "description": "Smart Tourism Recommendation and Reservation System Backend API powered by Node.js, Express, Neon PostgreSQL & Cohere AI",
   "type": "module",
   "main": "src/server.js",
   "scripts": {
@@ -16,7 +16,8 @@
     "cohere-ai",
     "nodejs",
     "express",
-    "mongodb"
+    "postgresql",
+    "neon"
   ],
   "author": "Smart Tourism Graduation Team",
   "license": "ISC",
@@ -28,8 +29,8 @@
     "express": "^5.2.1",
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^9.10.3",
     "morgan": "^1.12.1",
+    "pg": "^8.13.3",
     "qrcode": "^1.5.4",
     "zod": "^4.6.5"
   },
