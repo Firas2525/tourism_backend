@@ -18,4 +18,7 @@ export const ENV = {
   JWT_SECRET: process.env.JWT_SECRET || 'tourism_secret_jwt_key_2026',
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '7d',
   COHERE_API_KEY: isPlaceholderKey ? '' : rawCohereKey,
+  COHERE_MODEL: (process.env.COHERE_MODEL || 'command-a-03-2025').trim(),
+  CLOUDINARY_CLOUD_NAME: (process.env.CLOUDINARY_CLOUD_NAME || 'ddpk9jmfc').trim(),
+  CLOUDINARY_UPLOAD_PRESET: (process.env.CLOUDINARY_UPLOAD_PRESET || 'firas_image').trim(),
 };

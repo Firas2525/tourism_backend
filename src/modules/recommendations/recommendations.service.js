@@ -97,27 +97,28 @@ export const evaluateAndRecommend = async ({
       ? `أنت مساعد سياحي حقيقي للسياحة في سوريا. لا تخترع أي أرقام غير موجودة (إن كانت القيمة "غير متوفر" فلا تخمّنها).
 الوجهات المتاحة للمقارنة:
 ${evaluatedPlaces
-  .map(
-    (p, idx) =>
-      `${idx + 1}. ${p.nameAr} (${p.cityAr || 'غير متوفر'}) - التصنيف: ${p.categoryAr}، التقييم: ${p.rating ?? 'غير متوفر'}، المسافة: ${p.distanceKm !== null ? `${p.distanceKm} كم` : 'غير متوفر'}، السعر: ${p.ticketPrice !== null ? `$${p.ticketPrice}` : 'غير متوفر'}.`
-  )
-  .join('\n')}
+        .map(
+          (p, idx) =>
+            `${idx + 1}. ${p.nameAr} (${p.cityAr || 'غير متوفر'}) - التصنيف: ${p.categoryAr}، التقييم: ${p.rating ?? 'غير متوفر'}، المسافة: ${p.distanceKm !== null ? `${p.distanceKm} كم` : 'غير متوفر'}، السعر: ${p.ticketPrice !== null ? `$${p.ticketPrice}` : 'غير متوفر'}.`
+        )
+        .join('\n')}
 تفضيل المستخدم: ${preferences.budget || 'غير محدد'}.
 اكتب توصية موجزة وصادقة باللغة العربية بناءً فقط على البيانات الحقيقية أعلاه دون افتراض معلومات غير موجودة.`
       : `You are a factual tourism assistant for Syria. Never invent numbers or facts that are marked as "Not available".
 Destinations to compare:
 ${evaluatedPlaces
-  .map(
-    (p, idx) =>
-      `${idx + 1}. ${p.nameEn} (${p.cityEn || 'Not available'}) - Category: ${p.categoryEn}, Rating: ${p.rating ?? 'Not available'}, Distance: ${p.distanceKm !== null ? `${p.distanceKm} km` : 'Not available'}, Ticket Price: ${p.ticketPrice !== null ? `$${p.ticketPrice}` : 'Not available'}.`
-  )
-  .join('\n')}
+        .map(
+          (p, idx) =>
+            `${idx + 1}. ${p.nameEn} (${p.cityEn || 'Not available'}) - Category: ${p.categoryEn}, Rating: ${p.rating ?? 'Not available'}, Distance: ${p.distanceKm !== null ? `${p.distanceKm} km` : 'Not available'}, Ticket Price: ${p.ticketPrice !== null ? `$${p.ticketPrice}` : 'Not available'}.`
+        )
+        .join('\n')}
 User preference: ${preferences.budget || 'Not specified'}.
 Write a concise, honest recommendation in English strictly based on the real data provided above without fabricating missing details.`;
 
   let aiExplanation = '';
   try {
     const response = await cohere.chat({
+      model: ENV.COHERE_MODEL,
       message: prompt,
       temperature: 0.4,
     });

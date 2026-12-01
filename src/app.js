@@ -32,6 +32,8 @@ app.get('/health', (req, res) => {
       timestamp: new Date(),
       project: 'Smart Tourism Syria API',
       aiConfigured: Boolean(ENV.COHERE_API_KEY),
+      cohereModel: ENV.COHERE_MODEL,
+      cloudinaryConfigured: Boolean(ENV.CLOUDINARY_CLOUD_NAME && ENV.CLOUDINARY_UPLOAD_PRESET),
       trafficApiConfigured: false,
       paymentGatewayConfigured: false,
     },
