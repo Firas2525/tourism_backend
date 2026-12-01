@@ -15,6 +15,45 @@ if (ENV.COHERE_API_KEY) {
   }
 }
 
+/**
+ * Queries free public OSRM API for REAL road distance & driving duration.
+ * Falls back transparently to Haversine road estimate (1.25x road factor, 42-75 km/h)
+ * ONLY when real user GPS coordinates are available and OSRM is unreachable.
+ */
+const getRealDistanceAndEta = async (userLat, userLon, placeLat, placeLon) => {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    const url = `https://router.project-osrm.org/route/v1/driving/${userLon},${userLat};${placeLon},${placeLat}?overview=false`;
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+
+    if (res.ok) {
+      const data = await res.json();
+      const route = data?.routes?.[0];
+      if (route && typeof route.distance === 'number' && typeof route.duration === 'number') {
+        return {
+          distanceKm: Number((route.distance / 1000).toFixed(1)),
+          estimatedMinutes: Math.max(1, Math.round(route.duration / 60)),
+          isRealRoadRoute: true,
+        };
+      }
+    }
+  } catch (_) {
+    // Fallback to transparent mathematical estimate below
+  }
+
+  const straightKm = calculateDistanceKm(userLat, userLon, placeLat, placeLon);
+  const estRoadKm = Number((straightKm * 1.25).toFixed(1));
+  const avgSpeedKmH = estRoadKm > 40 ? 75 : 42;
+  const estimatedMinutes = Math.max(1, Math.round((estRoadKm / avgSpeedKmH) * 60));
+  return {
+    distanceKm: estRoadKm,
+    estimatedMinutes,
+    isRealRoadRoute: false,
+  };
+};
+
 export const evaluateAndRecommend = async ({
   userLat,
   userLon,
@@ -24,7 +63,6 @@ export const evaluateAndRecommend = async ({
 }) => {
   const resolvedLang = normalizeLang(lang);
 
-  // Never fake AI output when no real Cohere API key is configured
   if (!cohere || !ENV.COHERE_API_KEY) {
     throw new ApiError(
       resolvedLang === 'ar'
@@ -66,28 +104,43 @@ export const evaluateAndRecommend = async ({
     !isNaN(userLat) &&
     !isNaN(userLon);
 
-  const evaluatedPlaces = places.map((rawPlace) => {
-    const place = formatPlaceRow(rawPlace, resolvedLang);
-    const distanceKm = hasValidUserCoords
-      ? calculateDistanceKm(userLat, userLon, place.latitude, place.longitude)
-      : null;
+  const evaluatedPlaces = await Promise.all(
+    places.map(async (rawPlace) => {
+      const place = formatPlaceRow(rawPlace, resolvedLang);
+      let distanceKm = null;
+      let estimatedMinutes = null;
+      let isRealRoadRoute = false;
 
-    // No fake traffic or fake ETA — traffic API is not integrated
-    return {
-      ...place,
-      distanceKm,
-      trafficLevel: null,
-      estimatedMinutes: null,
-    };
-  });
+      if (hasValidUserCoords) {
+        const routeInfo = await getRealDistanceAndEta(
+          userLat,
+          userLon,
+          place.latitude,
+          place.longitude
+        );
+        distanceKm = routeInfo.distanceKm;
+        estimatedMinutes = routeInfo.estimatedMinutes;
+        isRealRoadRoute = routeInfo.isRealRoadRoute;
+      }
 
-  // Sort strictly by real data available (rating if present, then distance if present)
+      return {
+        ...place,
+        distanceKm,
+        estimatedMinutes,
+        isRealRoadRoute,
+        trafficLevel: null, // No live traffic API integrated
+      };
+    })
+  );
+
+  // Rank strictly by real available metrics (closest first if GPS present, then highest rating)
   evaluatedPlaces.sort((a, b) => {
+    if (a.distanceKm !== null && b.distanceKm !== null && a.distanceKm !== b.distanceKm) {
+      return a.distanceKm - b.distanceKm;
+    }
     const rA = a.rating ?? -1;
     const rB = b.rating ?? -1;
-    if (rB !== rA) return rB - rA;
-    if (a.distanceKm !== null && b.distanceKm !== null) return a.distanceKm - b.distanceKm;
-    return 0;
+    return rB - rA;
   });
 
   const bestPlace = evaluatedPlaces[0];
@@ -97,21 +150,21 @@ export const evaluateAndRecommend = async ({
       ? `أنت مساعد سياحي حقيقي للسياحة في سوريا. لا تخترع أي أرقام غير موجودة (إن كانت القيمة "غير متوفر" فلا تخمّنها).
 الوجهات المتاحة للمقارنة:
 ${evaluatedPlaces
-        .map(
-          (p, idx) =>
-            `${idx + 1}. ${p.nameAr} (${p.cityAr || 'غير متوفر'}) - التصنيف: ${p.categoryAr}، التقييم: ${p.rating ?? 'غير متوفر'}، المسافة: ${p.distanceKm !== null ? `${p.distanceKm} كم` : 'غير متوفر'}، السعر: ${p.ticketPrice !== null ? `$${p.ticketPrice}` : 'غير متوفر'}.`
-        )
-        .join('\n')}
+  .map(
+    (p, idx) =>
+      `${idx + 1}. ${p.nameAr} (${p.cityAr || 'غير متوفر'}) - التصنيف: ${p.categoryAr}، التقييم: ${p.rating ?? 'غير متوفر'}، المسافة: ${p.distanceKm !== null ? `${p.distanceKm} كم` : 'غير متوفر'}، الوقت التقديري للوصول بالسيارة: ${p.estimatedMinutes !== null ? `${p.estimatedMinutes} دقيقة` : 'غير متوفر'}، السعر: ${p.ticketPrice !== null ? `$${p.ticketPrice}` : 'غير متوفر'}.`
+  )
+  .join('\n')}
 تفضيل المستخدم: ${preferences.budget || 'غير محدد'}.
 اكتب توصية موجزة وصادقة باللغة العربية بناءً فقط على البيانات الحقيقية أعلاه دون افتراض معلومات غير موجودة.`
-      : `You are a factual tourism assistant for Syria. Never invent numbers or facts that are marked as "Not available".
+      : `You are a factual tourism assistant for Syria. Never invent numbers or facts marked as "Not available".
 Destinations to compare:
 ${evaluatedPlaces
-        .map(
-          (p, idx) =>
-            `${idx + 1}. ${p.nameEn} (${p.cityEn || 'Not available'}) - Category: ${p.categoryEn}, Rating: ${p.rating ?? 'Not available'}, Distance: ${p.distanceKm !== null ? `${p.distanceKm} km` : 'Not available'}, Ticket Price: ${p.ticketPrice !== null ? `$${p.ticketPrice}` : 'Not available'}.`
-        )
-        .join('\n')}
+  .map(
+    (p, idx) =>
+      `${idx + 1}. ${p.nameEn} (${p.cityEn || 'Not available'}) - Category: ${p.categoryEn}, Rating: ${p.rating ?? 'Not available'}, Distance: ${p.distanceKm !== null ? `${p.distanceKm} km` : 'Not available'}, Est. Driving Time: ${p.estimatedMinutes !== null ? `${p.estimatedMinutes} min` : 'Not available'}, Ticket Price: ${p.ticketPrice !== null ? `$${p.ticketPrice}` : 'Not available'}.`
+  )
+  .join('\n')}
 User preference: ${preferences.budget || 'Not specified'}.
 Write a concise, honest recommendation in English strictly based on the real data provided above without fabricating missing details.`;
 
