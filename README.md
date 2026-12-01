@@ -1,43 +1,44 @@
-# Smart Tourism Recommendation and Reservation System — Backend API 🚀
+# Smart Tourism Backend API
 
-A modular, clean-architecture REST API built with **Node.js**, **Express**, **Mongoose (MongoDB)**, and **Cohere NLP AI Engine**, developed for the Smart Tourism graduation project at the **Arab Academy for Science, Technology & Maritime Transport (AASTMT)**.
+واجهة REST API لنظام السياحة الذكي، مبنية باستخدام Node.js وExpress وPostgreSQL، مع مصادقة JWT، والتحقق من المدخلات، وتكامل اختياري مع Cohere للتوصيات.
 
----
+## الوحدات
 
-## 🏛️ Architecture Overview
+- المصادقة والمستخدمون.
+- الأماكن والاستعلام عن الأماكن القريبة.
+- التوصيات.
+- الحجوزات والمدفوعات.
+- التذاكر والتحقق منها.
+- المفضلة والتقييمات.
 
-```text
-src/
-├── config/             # DB & environment variables setup (env.js, db.js)
-├── constants/          # Roles, HTTP status codes, booking statuses
-├── middlewares/        # JWT auth, role protection, global error handling, Zod schema validation
-├── modules/            # Feature-first modular business domains
-│   ├── auth/           # Login, Register, Me profile
-│   ├── users/          # User coordinates & profile management
-│   ├── places/         # Tourist places & spatial queries (Haversine formula)
-│   ├── recommendations/# Cognitive AI Engine (Cohere NLP) & Traffic evaluation
-│   ├── bookings/       # Instant reservation flow
-│   ├── payments/       # Payment records & transaction hashes
-│   ├── tickets/        # Cryptographic QR token generation & Admin validation
-│   ├── favorites/      # User favorite landmarks
-│   └── reviews/        # Place ratings & tourist feedback
-├── scripts/            # Database seeders (seedPlaces.js)
-├── utils/              # Unified ApiResponse, ApiError, asyncHandler
-├── app.js              # Express middleware pipeline & routing
-└── server.js           # Entry point & DB connection
+## التشغيل محلياً
+
+يتطلب Node.js وnpm وقاعدة PostgreSQL. أنشئ ملف `.env` في هذا المجلد، واضبط المتغيرات التالية بقيمك:
+
+```dotenv
+PORT=5000
+NODE_ENV=development
+DATABASE_URL=postgresql://<user>:<password>@<host>/<database>?sslmode=require
+JWT_SECRET=<strong-random-secret>
+JWT_EXPIRES_IN=7d
+COHERE_API_KEY=<your-cohere-api-key>
 ```
 
----
+ثم نفّذ:
 
-## ⚡ Deployment on Render
+```bash
+npm install
+npm run dev
+```
 
-1. Create a free database on [MongoDB Atlas](https://www.mongodb.com/atlas).
-2. Connect this repository to [Render.com](https://render.com) as a **Web Service**.
-3. Set environment variables:
-   * `NODE_ENV`: `production`
-   * `PORT`: `5000`
-   * `MONGO_URI`: `your_mongodb_atlas_connection_string`
-   * `JWT_SECRET`: `your_secure_secret_key`
-   * `COHERE_API_KEY`: `your_cohere_api_key`
-4. Build command: `npm install`
-5. Start command: `npm start`
+للتشغيل الإنتاجي استخدم `npm start`. نقطة فحص الصحة هي `/health`.
+
+## المسارات
+
+تُركب الوحدات تحت `/api`: `auth`، `users`، `places`، `recommendations`، `bookings`، `tickets`، `favorites`، و`reviews`. تتطلب العمليات المحمية مصادقة، وبعض عمليات الكتابة مقتصرة على المسؤولين.
+
+## النشر
+
+يمكن نشر الخدمة على Render أو منصة Node.js مماثلة. اضبط متغيرات البيئة بأمان، وحدد أمر البناء `npm install` وأمر التشغيل `npm start`. لا تضع بيانات اتصال قاعدة البيانات أو الأسرار داخل المستودع.
+
+للتوثيق الشامل للنظام وتطبيقاته، راجع [README الرئيسي](../README.md).

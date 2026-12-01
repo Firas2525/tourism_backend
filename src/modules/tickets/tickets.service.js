@@ -2,8 +2,9 @@ import QRCode from 'qrcode';
 import { query } from '../../config/db.js';
 import { ApiError } from '../../utils/apiError.js';
 import { HTTP_STATUS } from '../../constants/httpStatusCodes.js';
+import { formatPlaceRow, normalizeLang } from '../../utils/localization.js';
 
-export const getUserTickets = async (userId) => {
+export const getUserTickets = async (userId, lang = 'en') => {
   const { rows: tickets } = await query(
     `SELECT 
       t.id, 
@@ -17,10 +18,19 @@ export const getUserTickets = async (userId) => {
       t.status, 
       t.used_at AS "usedAt", 
       t.qr_code_data AS "qrCodeData",
-      row_to_json(p.*) AS "placeId"
+      row_to_json(p.*) AS "placeObj"
      FROM tickets t
      JOIN (
-       SELECT id, name, description, category, rating, price_range AS "priceRange", ticket_price AS "ticketPrice", latitude, longitude, opening_hours AS "openingHours", images FROM places
+       SELECT 
+        id, name, name_en AS "nameEn", name_ar AS "nameAr",
+        description, description_en AS "descriptionEn", description_ar AS "descriptionAr",
+        category, city_en AS "cityEn", city_ar AS "cityAr",
+        address_en AS "addressEn", address_ar AS "addressAr",
+        rating, price_range AS "priceRange", ticket_price AS "ticketPrice",
+        latitude, longitude, opening_hours AS "openingHours",
+        opening_hours_en AS "openingHoursEn", opening_hours_ar AS "openingHoursAr",
+        images
+       FROM places
      ) p ON t.place_id = p.id
      WHERE t.user_id = $1
      ORDER BY t.created_at DESC`,
@@ -33,8 +43,11 @@ export const getUserTickets = async (userId) => {
         errorCorrectionLevel: 'H',
         width: 280,
       });
+      const formattedPlace = formatPlaceRow(t.placeObj, lang);
+      const { placeObj, ...rest } = t;
       return {
-        ...t,
+        ...rest,
+        placeId: formattedPlace,
         qrImageBase64,
       };
     })
@@ -43,23 +56,32 @@ export const getUserTickets = async (userId) => {
   return enriched;
 };
 
-export const validateTicketByQR = async (qrDataString, adminId) => {
+export const validateTicketByQR = async (qrDataString, adminId, lang = 'en') => {
+  const resolvedLang = normalizeLang(lang);
   let parsedPayload;
   try {
     parsedPayload = typeof qrDataString === 'string' ? JSON.parse(qrDataString) : qrDataString;
   } catch (err) {
-    throw new ApiError('Invalid QR Code structure or corrupted data', HTTP_STATUS.BAD_REQUEST);
+    throw new ApiError(
+      resolvedLang === 'ar'
+        ? 'بنية رمز QR غير صالحة أو البيانات تالفة'
+        : 'Invalid QR Code structure or corrupted data',
+      HTTP_STATUS.BAD_REQUEST
+    );
   }
 
   const { ticketNumber } = parsedPayload;
   if (!ticketNumber) {
-    throw new ApiError('QR Code missing ticket token', HTTP_STATUS.BAD_REQUEST);
+    throw new ApiError(
+      resolvedLang === 'ar' ? 'رمز QR لا يحتوي على رقم تذكرة' : 'QR Code missing ticket token',
+      HTTP_STATUS.BAD_REQUEST
+    );
   }
 
   const { rows } = await query(
     `SELECT 
       t.id, t.ticket_number AS "ticketNumber", t.status, t.used_at AS "usedAt", t.visit_date AS "visitDate", t.number_of_persons AS "numberOfPersons",
-      json_build_object('name', p.name, 'category', p.category) AS "placeId",
+      json_build_object('name', p.name, 'nameEn', p.name_en, 'nameAr', p.name_ar, 'category', p.category, 'cityEn', p.city_en, 'cityAr', p.city_ar) AS "placeId",
       json_build_object('name', u.name, 'email', u.email, 'phone', u.phone) AS "userId"
      FROM tickets t
      JOIN places p ON t.place_id = p.id
@@ -71,26 +93,37 @@ export const validateTicketByQR = async (qrDataString, adminId) => {
   const ticket = rows[0];
 
   if (!ticket) {
-    throw new ApiError('Ticket does not exist in registry', HTTP_STATUS.NOT_FOUND);
+    throw new ApiError(
+      resolvedLang === 'ar' ? 'التذكرة غير موجودة في السجل' : 'Ticket does not exist in registry',
+      HTTP_STATUS.NOT_FOUND
+    );
   }
 
   if (ticket.status === 'used') {
+    const usedDateStr = ticket.usedAt ? new Date(ticket.usedAt).toLocaleString() : '';
+    const msgEn = `Ticket already used! Scanned at: ${usedDateStr || 'earlier'}`;
+    const msgAr = `تذكرة مستخدمة مسبقاً! تم مسحها بتاريخ: ${usedDateStr || 'سابقاً'}`;
     return {
       isValid: false,
-      message: `تذكرة مستخدمة مسبقاً! تم مسحها بتاريخ: ${ticket.usedAt ? new Date(ticket.usedAt).toLocaleString() : 'سابقاً'}`,
+      message: resolvedLang === 'ar' ? msgAr : msgEn,
+      messageEn: msgEn,
+      messageAr: msgAr,
       ticket,
     };
   }
 
   if (ticket.status === 'expired') {
+    const msgEn = 'This ticket has expired!';
+    const msgAr = 'هذه التذكرة منتهية الصلاحية!';
     return {
       isValid: false,
-      message: 'هذه التذكرة منتهية الصلاحية!',
+      message: resolvedLang === 'ar' ? msgAr : msgEn,
+      messageEn: msgEn,
+      messageAr: msgAr,
       ticket,
     };
   }
 
-  // Update ticket as used
   const { rows: updatedRows } = await query(
     `UPDATE tickets 
      SET status = 'used', used_at = NOW(), validated_by = $1 
@@ -99,9 +132,13 @@ export const validateTicketByQR = async (qrDataString, adminId) => {
     [adminId, ticket.id]
   );
 
+  const msgEn = 'Ticket verified successfully! Entry granted.';
+  const msgAr = 'تم التحقق من التذكرة بنجاح! مسموح بالدخول.';
   return {
     isValid: true,
-    message: 'تم التحقق من التذكرة بنجاح! مسموح بالدخول.',
+    message: resolvedLang === 'ar' ? msgAr : msgEn,
+    messageEn: msgEn,
+    messageAr: msgAr,
     ticket: { ...ticket, ...updatedRows[0] },
   };
 };

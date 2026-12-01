@@ -2,6 +2,7 @@ import QRCode from 'qrcode';
 import crypto from 'crypto';
 import { query } from '../../config/db.js';
 import { getPlaceById } from '../places/places.service.js';
+import { formatPlaceRow } from '../../utils/localization.js';
 
 export const createBookingAndPay = async ({
   userId,
@@ -9,9 +10,10 @@ export const createBookingAndPay = async ({
   visitDate,
   numberOfPersons = 1,
   paymentMethod = 'credit_card',
+  lang = 'en',
 }) => {
   const numericPlaceId = parseInt(placeId);
-  const place = await getPlaceById(numericPlaceId);
+  const place = await getPlaceById(numericPlaceId, lang);
 
   const totalAmount = place.ticketPrice * numberOfPersons;
   const transactionId = 'TXN-' + crypto.randomBytes(6).toString('hex').toUpperCase();
@@ -72,38 +74,43 @@ export const createBookingAndPay = async ({
   };
 };
 
-export const getUserBookings = async (userId) => {
+export const getUserBookings = async (userId, lang = 'en') => {
   const { rows } = await query(
     `SELECT 
-      b.id, b.user_id AS "userId", b.place_id AS "placeId", 
+      b.id, b.user_id AS "userId", b.place_id AS "placeIdNum",
       b.booking_date AS "bookingDate", b.visit_date AS "visitDate", 
       b.number_of_persons AS "numberOfPersons", b.total_amount AS "totalAmount", 
       b.status,
-      row_to_json(p.*) AS "placeId"
+      row_to_json(p.*) AS "placeObj"
      FROM bookings b
      JOIN (
-       SELECT id, name, category, ticket_price AS "ticketPrice" FROM places
+       SELECT id, name, name_en AS "nameEn", name_ar AS "nameAr", category, city_en AS "cityEn", city_ar AS "cityAr", ticket_price AS "ticketPrice" FROM places
      ) p ON b.place_id = p.id
      WHERE b.user_id = $1
      ORDER BY b.booking_date DESC`,
     [userId]
   );
-  return rows;
+  return rows.map(({ placeObj, placeIdNum, ...rest }) => ({
+    ...rest,
+    placeId: formatPlaceRow(placeObj, lang),
+  }));
 };
 
-export const getAllBookings = async () => {
+export const getAllBookings = async (lang = 'en') => {
   const { rows } = await query(
     `SELECT 
-      b.id, b.user_id AS "userId", b.place_id AS "placeId", 
-      b.booking_date AS "bookingDate", b.visit_date AS "visitDate", 
+      b.id, b.booking_date AS "bookingDate", b.visit_date AS "visitDate", 
       b.number_of_persons AS "numberOfPersons", b.total_amount AS "totalAmount", 
       b.status,
       json_build_object('name', u.name, 'email', u.email, 'phone', u.phone) AS "userId",
-      json_build_object('name', p.name, 'category', p.category, 'ticketPrice', p.ticket_price) AS "placeId"
+      json_build_object('id', p.id, 'name', p.name, 'nameEn', p.name_en, 'nameAr', p.name_ar, 'category', p.category, 'cityEn', p.city_en, 'cityAr', p.city_ar, 'ticketPrice', p.ticket_price) AS "placeObj"
      FROM bookings b
      JOIN users u ON b.user_id = u.id
      JOIN places p ON b.place_id = p.id
      ORDER BY b.booking_date DESC`
   );
-  return rows;
+  return rows.map(({ placeObj, ...rest }) => ({
+    ...rest,
+    placeId: formatPlaceRow(placeObj, lang),
+  }));
 };
