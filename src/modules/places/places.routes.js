@@ -13,6 +13,7 @@ router.get('/:id', placesController.getPlace);
 router.use(protect);
 router.post('/', restrictTo(ROLES.ADMIN), placesController.createPlace);
 router.put('/:id', restrictTo(ROLES.ADMIN), placesController.updatePlace);
+router.patch('/:id', restrictTo(ROLES.ADMIN), placesController.updatePlace);
 router.delete('/:id', restrictTo(ROLES.ADMIN), placesController.deletePlace);
 
 export default router;

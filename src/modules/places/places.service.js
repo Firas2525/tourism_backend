@@ -14,9 +14,9 @@ export const calculateDistanceKm = (lat1, lon1, lat2, lon2) => {
   const a =
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
     Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
+    Math.cos((lat2 * Math.PI) / 180) *
+    Math.sin(dLon / 2) *
+    Math.sin(dLon / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return Number((R * c).toFixed(2));
 };
@@ -277,8 +277,14 @@ export const updatePlace = async (id, body, lang = 'en') => {
         ? null
         : Number(body.ticketPrice ?? body.ticket_price)
       : existing.ticketPrice;
-  const latitude = body.latitude !== undefined ? Number(body.latitude) : existing.latitude;
-  const longitude = body.longitude !== undefined ? Number(body.longitude) : existing.longitude;
+  const latitude =
+    body.latitude !== undefined && body.latitude !== null && body.latitude !== '' && !isNaN(Number(body.latitude))
+      ? Number(body.latitude)
+      : existing.latitude;
+  const longitude =
+    body.longitude !== undefined && body.longitude !== null && body.longitude !== '' && !isNaN(Number(body.longitude))
+      ? Number(body.longitude)
+      : existing.longitude;
   const images = Array.isArray(body.images) ? body.images : existing.images;
   const featured = body.featured !== undefined ? Boolean(body.featured) : existing.featured;
 
