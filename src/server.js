@@ -3,18 +3,18 @@ import { initDB } from './config/db.js';
 import { ENV } from './config/env.js';
 
 const startServer = async () => {
-  // Initialize Neon PostgreSQL and seed data if needed
   await initDB();
 
-  // Listen on PORT
   const server = app.listen(ENV.PORT, () => {
     console.log(`===============================================`);
-    console.log(`🚀 Smart Tourism Backend Server is running!`);
+    console.log(`🚀 Smart Tourism Syria Backend Server is running!`);
     console.log(`📡 URL: http://localhost:${ENV.PORT}`);
     console.log(`🏥 Health Check: http://localhost:${ENV.PORT}/health`);
     console.log(`🐘 Database: Neon Serverless PostgreSQL`);
     console.log(`⚙️  Environment: ${ENV.NODE_ENV}`);
-    console.log(`🤖 AI Engine: Cohere NLP API ready`);
+    console.log(
+      `🤖 AI Engine (Cohere): ${ENV.COHERE_API_KEY ? 'Configured' : 'NOT CONFIGURED (COHERE_API_KEY missing)'}`
+    );
     console.log(`===============================================`);
   });
 

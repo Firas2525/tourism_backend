@@ -1,5 +1,4 @@
 import QRCode from 'qrcode';
-import crypto from 'crypto';
 import { query } from '../../config/db.js';
 import { getPlaceById } from '../places/places.service.js';
 import { formatPlaceRow } from '../../utils/localization.js';
@@ -9,14 +8,15 @@ export const createBookingAndPay = async ({
   placeId,
   visitDate,
   numberOfPersons = 1,
-  paymentMethod = 'credit_card',
+  paymentMethod = 'pay_at_gate',
   lang = 'en',
 }) => {
   const numericPlaceId = parseInt(placeId);
   const place = await getPlaceById(numericPlaceId, lang);
 
-  const totalAmount = place.ticketPrice * numberOfPersons;
-  const transactionId = 'TXN-' + crypto.randomBytes(6).toString('hex').toUpperCase();
+  // If no verified ticket price is set, store 0 with honest payment status (not integrated)
+  const unitPrice = place.ticketPrice !== null ? Number(place.ticketPrice) : 0;
+  const totalAmount = unitPrice * numberOfPersons;
 
   // 1. Create Booking
   const { rows: bookingRows } = await query(
@@ -27,16 +27,16 @@ export const createBookingAndPay = async ({
   );
   const booking = bookingRows[0];
 
-  // 2. Create Payment record
+  // 2. Payment record (honest status: no online payment gateway integrated yet)
   const { rows: paymentRows } = await query(
     `INSERT INTO payments (booking_id, user_id, amount, payment_method, status, transaction_id)
-     VALUES ($1, $2, $3, $4, 'completed', $5)
+     VALUES ($1, $2, $3, $4, 'pending', 'NOT_INTEGRATED')
      RETURNING id, booking_id AS "bookingId", user_id AS "userId", amount, payment_date AS "paymentDate", payment_method AS "paymentMethod", status, transaction_id AS "transactionId"`,
-    [booking.id, userId, totalAmount, paymentMethod, transactionId]
+    [booking.id, userId, totalAmount, paymentMethod]
   );
   const payment = paymentRows[0];
 
-  // 3. Generate Ticket with Cryptographic QR Token
+  // 3. Generate Real Ticket with QR Token
   const ticketNumber = 'TKT-' + Math.floor(100000 + Math.random() * 900000);
   const securePayload = {
     ticketNumber,

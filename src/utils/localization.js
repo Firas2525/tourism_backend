@@ -55,11 +55,9 @@ export const normalizeCategory = (rawCategory) => {
 };
 
 /**
- * Extracts English & Arabic values from flexible API payloads:
- * supports camelCase (nameEn/nameAr), snake_case (name_en/name_ar),
- * nested object (name: { en, ar }), or single fallback string (name).
+ * Extracts English & Arabic values strictly from provided input without fabricating defaults.
  */
-export const extractBilingualField = (body, baseKey, fallbackEn = '', fallbackAr = '') => {
+export const extractBilingualField = (body, baseKey, fallbackEn = null, fallbackAr = null) => {
   const camelEn = `${baseKey}En`;
   const camelAr = `${baseKey}Ar`;
   const snakeBase = baseKey.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`);
@@ -77,17 +75,18 @@ export const extractBilingualField = (body, baseKey, fallbackEn = '', fallbackAr
     const trimmed = raw.trim();
     if (ARABIC_REGEX.test(trimmed)) {
       arVal = arVal || trimmed;
-      enVal = enVal || trimmed;
     } else {
       enVal = enVal || trimmed;
-      arVal = arVal || trimmed;
     }
   }
 
-  const finalEn = (typeof enVal === 'string' ? enVal.trim() : '') || (typeof arVal === 'string' ? arVal.trim() : '') || fallbackEn;
-  const finalAr = (typeof arVal === 'string' ? arVal.trim() : '') || (typeof enVal === 'string' ? enVal.trim() : '') || fallbackAr;
+  const cleanEn = typeof enVal === 'string' && enVal.trim().length > 0 ? enVal.trim() : null;
+  const cleanAr = typeof arVal === 'string' && arVal.trim().length > 0 ? arVal.trim() : null;
 
-  return { en: finalEn, ar: finalAr };
+  return {
+    en: cleanEn ?? fallbackEn,
+    ar: cleanAr ?? fallbackAr,
+  };
 };
 
 export const formatPlaceRow = (row, lang = 'en') => {
@@ -96,26 +95,29 @@ export const formatPlaceRow = (row, lang = 'en') => {
   const categoryKey = normalizeCategory(row.category);
   const catMeta = CATEGORY_MAP[categoryKey] || CATEGORY_MAP.landmarks;
 
-  const nameEn = row.nameEn || row.name_en || row.name || '';
-  const nameAr = row.nameAr || row.name_ar || row.name || '';
-  const descriptionEn = row.descriptionEn || row.description_en || row.description || '';
-  const descriptionAr = row.descriptionAr || row.description_ar || row.description || '';
-  const cityEn = row.cityEn || row.city_en || 'Damascus';
-  const cityAr = row.cityAr || row.city_ar || 'دمشق';
-  const addressEn = row.addressEn || row.address_en || `${cityEn}, Syria`;
-  const addressAr = row.addressAr || row.address_ar || `${cityAr}، سوريا`;
-  const openingHoursEn = row.openingHoursEn || row.opening_hours_en || row.openingHours || row.opening_hours || '09:00 AM - 08:00 PM';
-  const openingHoursAr = row.openingHoursAr || row.opening_hours_ar || row.openingHours || row.opening_hours || '09:00 صباحاً - 08:00 مساءً';
+  const nameEn = row.nameEn ?? row.name_en ?? null;
+  const nameAr = row.nameAr ?? row.name_ar ?? null;
+  const descriptionEn = row.descriptionEn ?? row.description_en ?? null;
+  const descriptionAr = row.descriptionAr ?? row.description_ar ?? null;
+  const cityEn = row.cityEn ?? row.city_en ?? null;
+  const cityAr = row.cityAr ?? row.city_ar ?? null;
+  const addressEn = row.addressEn ?? row.address_en ?? null;
+  const addressAr = row.addressAr ?? row.address_ar ?? null;
+  const openingHoursEn = row.openingHoursEn ?? row.opening_hours_en ?? null;
+  const openingHoursAr = row.openingHoursAr ?? row.opening_hours_ar ?? null;
 
   return {
     ...row,
     category: categoryKey,
     categoryEn: catMeta.en,
     categoryAr: catMeta.ar,
-    name: resolvedLang === 'ar' ? nameAr : nameEn,
+    name: resolvedLang === 'ar' ? (nameAr || nameEn || '') : (nameEn || nameAr || ''),
     nameEn,
     nameAr,
-    description: resolvedLang === 'ar' ? descriptionAr : descriptionEn,
+    description:
+      resolvedLang === 'ar'
+        ? (descriptionAr || descriptionEn || '')
+        : (descriptionEn || descriptionAr || ''),
     descriptionEn,
     descriptionAr,
     city: resolvedLang === 'ar' ? cityAr : cityEn,
@@ -124,8 +126,13 @@ export const formatPlaceRow = (row, lang = 'en') => {
     address: resolvedLang === 'ar' ? addressAr : addressEn,
     addressEn,
     addressAr,
+    rating: row.rating !== null && row.rating !== undefined ? Number(row.rating) : null,
+    priceRange: row.priceRange ?? row.price_range ?? null,
+    ticketPrice:
+      row.ticketPrice !== null && row.ticketPrice !== undefined ? Number(row.ticketPrice) : null,
     openingHours: resolvedLang === 'ar' ? openingHoursAr : openingHoursEn,
     openingHoursEn,
     openingHoursAr,
+    images: Array.isArray(row.images) ? row.images.filter(Boolean) : [],
   };
 };

@@ -7,7 +7,6 @@ import {
   normalizeCategory,
 } from '../../utils/localization.js';
 
-// Haversine distance in KM
 export const calculateDistanceKm = (lat1, lon1, lat2, lon2) => {
   const R = 6371;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
@@ -81,7 +80,7 @@ export const getAllPlaces = async (filters = {}, lang = 'en') => {
     )`;
   }
 
-  sql += ' ORDER BY featured DESC, rating DESC';
+  sql += ' ORDER BY featured DESC, rating DESC NULLS LAST, id ASC';
   const { rows } = await query(sql, params);
   return rows.map((row) => formatPlaceRow(row, lang));
 };
@@ -115,19 +114,9 @@ export const getPlaceById = async (id, lang = 'en') => {
 export const createPlace = async (body, lang = 'en') => {
   const name = extractBilingualField(body, 'name');
   const description = extractBilingualField(body, 'description');
-  const city = extractBilingualField(body, 'city', 'Damascus', 'دمشق');
-  const address = extractBilingualField(
-    body,
-    'address',
-    `${city.en}, Syria`,
-    `${city.ar}، سوريا`
-  );
-  const openingHours = extractBilingualField(
-    body,
-    'openingHours',
-    '09:00 AM - 08:00 PM',
-    '09:00 صباحاً - 08:00 مساءً'
-  );
+  const city = extractBilingualField(body, 'city');
+  const address = extractBilingualField(body, 'address');
+  const openingHours = extractBilingualField(body, 'openingHours');
 
   if (!name.en && !name.ar) {
     throw new ApiError(
@@ -141,15 +130,30 @@ export const createPlace = async (body, lang = 'en') => {
       HTTP_STATUS.BAD_REQUEST
     );
   }
+  if (body.latitude === undefined || body.longitude === undefined) {
+    throw new ApiError(
+      'Real GPS coordinates (latitude and longitude) are required',
+      HTTP_STATUS.BAD_REQUEST
+    );
+  }
+
+  const latitude = Number(body.latitude);
+  const longitude = Number(body.longitude);
+  if (isNaN(latitude) || isNaN(longitude)) {
+    throw new ApiError('Invalid latitude or longitude', HTTP_STATUS.BAD_REQUEST);
+  }
 
   const category = normalizeCategory(body.category);
-  const rating = parseFloat(body.rating) || 4.5;
-  const priceRange = body.priceRange || body.price_range || '$$';
-  const ticketPrice = Number(body.ticketPrice ?? body.ticket_price ?? 0);
-  const latitude = Number(body.latitude ?? DEFAULT_SYRIA_LAT);
-  const longitude = Number(body.longitude ?? DEFAULT_SYRIA_LON);
+  const rating =
+    body.rating !== undefined && body.rating !== null && body.rating !== ''
+      ? Number(body.rating)
+      : null;
+  const priceRange = body.priceRange || body.price_range || null;
+  const rawPrice = body.ticketPrice ?? body.ticket_price;
+  const ticketPrice =
+    rawPrice !== undefined && rawPrice !== null && rawPrice !== '' ? Number(rawPrice) : null;
   const images = Array.isArray(body.images)
-    ? body.images
+    ? body.images.filter((i) => typeof i === 'string' && i.trim().length > 0)
     : typeof body.image === 'string' && body.image.trim()
       ? [body.image.trim()]
       : [];
@@ -165,12 +169,12 @@ export const createPlace = async (body, lang = 'en') => {
       images, featured
     )
     VALUES (
-      $1, $1, $2,
-      $3, $3, $4,
-      $5, $6, $7, $8, $9,
-      $10, $11, $12, $13, $14,
-      $15, $15, $16,
-      $17, $18
+      $1, $2, $3,
+      $4, $5, $6,
+      $7, $8, $9, $10, $11,
+      $12, $13, $14, $15, $16,
+      $17, $18, $19,
+      $20, $21
     )
     RETURNING 
       id, name, name_en AS "nameEn", name_ar AS "nameAr",
@@ -182,8 +186,10 @@ export const createPlace = async (body, lang = 'en') => {
       opening_hours_en AS "openingHoursEn", opening_hours_ar AS "openingHoursAr",
       images, featured, created_at AS "createdAt"`,
     [
+      name.en || name.ar,
       name.en,
       name.ar,
+      description.en || description.ar,
       description.en,
       description.ar,
       category,
@@ -196,6 +202,7 @@ export const createPlace = async (body, lang = 'en') => {
       ticketPrice,
       latitude,
       longitude,
+      openingHours.en || openingHours.ar,
       openingHours.en,
       openingHours.ar,
       images,
@@ -261,11 +268,14 @@ export const updatePlace = async (id, body, lang = 'en') => {
     : { en: existing.openingHoursEn, ar: existing.openingHoursAr };
 
   const category = body.category ? normalizeCategory(body.category) : existing.category;
-  const rating = body.rating !== undefined ? parseFloat(body.rating) : existing.rating;
+  const rating =
+    body.rating !== undefined ? (body.rating === null || body.rating === '' ? null : Number(body.rating)) : existing.rating;
   const priceRange = body.priceRange ?? body.price_range ?? existing.priceRange;
   const ticketPrice =
     body.ticketPrice !== undefined || body.ticket_price !== undefined
-      ? Number(body.ticketPrice ?? body.ticket_price)
+      ? (body.ticketPrice ?? body.ticket_price) === null || (body.ticketPrice ?? body.ticket_price) === ''
+        ? null
+        : Number(body.ticketPrice ?? body.ticket_price)
       : existing.ticketPrice;
   const latitude = body.latitude !== undefined ? Number(body.latitude) : existing.latitude;
   const longitude = body.longitude !== undefined ? Number(body.longitude) : existing.longitude;
@@ -275,14 +285,14 @@ export const updatePlace = async (id, body, lang = 'en') => {
   const { rows } = await query(
     `UPDATE places 
      SET 
-      name = $1, name_en = $1, name_ar = $2,
-      description = $3, description_en = $3, description_ar = $4,
-      category = $5, city_en = $6, city_ar = $7, address_en = $8, address_ar = $9,
-      rating = $10, price_range = $11, ticket_price = $12,
-      latitude = $13, longitude = $14,
-      opening_hours = $15, opening_hours_en = $15, opening_hours_ar = $16,
-      images = $17, featured = $18
-     WHERE id = $19
+      name = $1, name_en = $2, name_ar = $3,
+      description = $4, description_en = $5, description_ar = $6,
+      category = $7, city_en = $8, city_ar = $9, address_en = $10, address_ar = $11,
+      rating = $12, price_range = $13, ticket_price = $14,
+      latitude = $15, longitude = $16,
+      opening_hours = $17, opening_hours_en = $18, opening_hours_ar = $19,
+      images = $20, featured = $21
+     WHERE id = $22
      RETURNING 
       id, name, name_en AS "nameEn", name_ar AS "nameAr",
       description, description_en AS "descriptionEn", description_ar AS "descriptionAr",
@@ -293,8 +303,10 @@ export const updatePlace = async (id, body, lang = 'en') => {
       opening_hours_en AS "openingHoursEn", opening_hours_ar AS "openingHoursAr",
       images, featured, created_at AS "createdAt"`,
     [
+      name.en || name.ar,
       name.en,
       name.ar,
+      description.en || description.ar,
       description.en,
       description.ar,
       category,
@@ -307,6 +319,7 @@ export const updatePlace = async (id, body, lang = 'en') => {
       ticketPrice,
       latitude,
       longitude,
+      openingHours.en || openingHours.ar,
       openingHours.en,
       openingHours.ar,
       images,

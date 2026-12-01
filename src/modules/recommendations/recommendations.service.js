@@ -1,11 +1,13 @@
 import { CohereClient } from 'cohere-ai';
-import { query, DEFAULT_SYRIA_LAT, DEFAULT_SYRIA_LON } from '../../config/db.js';
+import { query } from '../../config/db.js';
 import { BASE_PLACE_SELECT, calculateDistanceKm } from '../places/places.service.js';
 import { ENV } from '../../config/env.js';
+import { ApiError } from '../../utils/apiError.js';
+import { HTTP_STATUS } from '../../constants/httpStatusCodes.js';
 import { formatPlaceRow, normalizeLang } from '../../utils/localization.js';
 
 let cohere = null;
-if (ENV.COHERE_API_KEY && ENV.COHERE_API_KEY !== 'mock_or_actual_cohere_key_here') {
+if (ENV.COHERE_API_KEY) {
   try {
     cohere = new CohereClient({ token: ENV.COHERE_API_KEY });
   } catch (err) {
@@ -13,39 +15,25 @@ if (ENV.COHERE_API_KEY && ENV.COHERE_API_KEY !== 'mock_or_actual_cohere_key_here
   }
 }
 
-const getTrafficCondition = (distanceKm) => {
-  const hour = new Date().getHours();
-  const isRushHour = (hour >= 8 && hour <= 10) || (hour >= 16 && hour <= 19);
-
-  let trafficLevel = 'Low';
-  let congestionFactor = 1.0;
-
-  if (isRushHour) {
-    trafficLevel = 'Heavy';
-    congestionFactor = 1.8;
-  } else if (hour >= 12 && hour <= 15) {
-    trafficLevel = 'Moderate';
-    congestionFactor = 1.3;
-  }
-
-  const effectiveSpeedKmH = Math.max(15, 55 / congestionFactor);
-  const estimatedMinutes = Math.round((distanceKm / effectiveSpeedKmH) * 60);
-
-  return {
-    trafficLevel,
-    congestionFactor,
-    estimatedMinutes: Math.max(5, estimatedMinutes),
-  };
-};
-
 export const evaluateAndRecommend = async ({
-  userLat = DEFAULT_SYRIA_LAT,
-  userLon = DEFAULT_SYRIA_LON,
+  userLat,
+  userLon,
   placeIds = [],
   preferences = {},
   lang = 'en',
 }) => {
   const resolvedLang = normalizeLang(lang);
+
+  // Never fake AI output when no real Cohere API key is configured
+  if (!cohere || !ENV.COHERE_API_KEY) {
+    throw new ApiError(
+      resolvedLang === 'ar'
+        ? 'خدمة الذكاء الاصطناعي غير مفعّلة حالياً: مفتاح COHERE_API_KEY الحقيقي غير موجود على السيرفر.'
+        : 'AI service is not configured: a valid COHERE_API_KEY is missing on the server.',
+      HTTP_STATUS.SERVICE_UNAVAILABLE || 503
+    );
+  }
+
   let places = [];
 
   if (placeIds && placeIds.length > 0) {
@@ -57,103 +45,106 @@ export const evaluateAndRecommend = async ({
   }
 
   if (places.length === 0) {
-    const { rows } = await query(`${BASE_PLACE_SELECT} ORDER BY featured DESC, rating DESC LIMIT 6`);
+    const { rows } = await query(`${BASE_PLACE_SELECT} ORDER BY id ASC LIMIT 6`);
     places = rows;
   }
 
   if (places.length === 0) {
-    const msgEn = 'No places available for evaluation.';
-    const msgAr = 'لا توجد أماكن محددة للتقييم.';
     return {
       recommendedPlace: null,
-      explanation: resolvedLang === 'ar' ? msgAr : msgEn,
-      explanationEn: msgEn,
-      explanationAr: msgAr,
+      explanation: resolvedLang === 'ar' ? 'لا توجد أماكن متاحة للتقييم.' : 'No places available for evaluation.',
+      explanationEn: 'No places available for evaluation.',
+      explanationAr: 'لا توجد أماكن متاحة للتقييم.',
       rankedPlaces: [],
       evaluatedAt: new Date(),
     };
   }
 
+  const hasValidUserCoords =
+    typeof userLat === 'number' &&
+    typeof userLon === 'number' &&
+    !isNaN(userLat) &&
+    !isNaN(userLon);
+
   const evaluatedPlaces = places.map((rawPlace) => {
     const place = formatPlaceRow(rawPlace, resolvedLang);
-    const distanceKm = calculateDistanceKm(userLat, userLon, place.latitude, place.longitude);
-    const traffic = getTrafficCondition(distanceKm);
+    const distanceKm = hasValidUserCoords
+      ? calculateDistanceKm(userLat, userLon, place.latitude, place.longitude)
+      : null;
 
-    const priceScore = place.priceRange === '$' ? 1.0 : place.priceRange === '$$' ? 0.7 : 0.4;
-    const trafficScore =
-      traffic.trafficLevel === 'Low' ? 1.0 : traffic.trafficLevel === 'Moderate' ? 0.6 : 0.3;
-    const distanceScore = Math.max(0.1, 1 - distanceKm / 200);
-    const ratingScore = (place.rating || 4.5) / 5.0;
-
-    const compositeScore = Number(
-      (ratingScore * 0.35 + trafficScore * 0.25 + distanceScore * 0.25 + priceScore * 0.15).toFixed(
-        3
-      )
-    );
-
+    // No fake traffic or fake ETA — traffic API is not integrated
     return {
       ...place,
       distanceKm,
-      trafficLevel: traffic.trafficLevel,
-      estimatedMinutes: traffic.estimatedMinutes,
-      compositeScore,
+      trafficLevel: null,
+      estimatedMinutes: null,
     };
   });
 
-  evaluatedPlaces.sort((a, b) => b.compositeScore - a.compositeScore);
+  // Sort strictly by real data available (rating if present, then distance if present)
+  evaluatedPlaces.sort((a, b) => {
+    const rA = a.rating ?? -1;
+    const rB = b.rating ?? -1;
+    if (rB !== rA) return rB - rA;
+    if (a.distanceKm !== null && b.distanceKm !== null) return a.distanceKm - b.distanceKm;
+    return 0;
+  });
+
   const bestPlace = evaluatedPlaces[0];
 
-  const fallbackEn = `Based on real-time traffic, distance, and visitor ratings across Syria, we recommend "${bestPlace.nameEn}" in ${bestPlace.cityEn}. It is approximately ${bestPlace.distanceKm} km away with ${bestPlace.trafficLevel.toLowerCase()} traffic (~${bestPlace.estimatedMinutes} min drive), boasting an exceptional ${bestPlace.rating}/5 rating and a (${bestPlace.priceRange}) price tier that fits your trip perfectly.`;
-
-  const fallbackAr = `بناءً على التحليل الذكي لحركة المرور والمسافات والتقييمات في سوريا، نرشح لك وجهة "${bestPlace.nameAr}" في ${bestPlace.cityAr}. تبعد الوجهة حوالي ${bestPlace.distanceKm} كم مع حالة مرور (${bestPlace.trafficLevel === 'Low' ? 'منخفضة وانسيابية ممتازة' : bestPlace.trafficLevel === 'Moderate' ? 'متوسطة' : 'مزدحمة'}) بزمن وصول مقدر بـ ${bestPlace.estimatedMinutes} دقيقة، وتتميز بتقييم رائع يبلغ ${bestPlace.rating}/5 وفئة سعرية (${bestPlace.priceRange}) مناسبة لرحلتك اليوم.`;
+  const prompt =
+    resolvedLang === 'ar'
+      ? `أنت مساعد سياحي حقيقي للسياحة في سوريا. لا تخترع أي أرقام غير موجودة (إن كانت القيمة "غير متوفر" فلا تخمّنها).
+الوجهات المتاحة للمقارنة:
+${evaluatedPlaces
+  .map(
+    (p, idx) =>
+      `${idx + 1}. ${p.nameAr} (${p.cityAr || 'غير متوفر'}) - التصنيف: ${p.categoryAr}، التقييم: ${p.rating ?? 'غير متوفر'}، المسافة: ${p.distanceKm !== null ? `${p.distanceKm} كم` : 'غير متوفر'}، السعر: ${p.ticketPrice !== null ? `$${p.ticketPrice}` : 'غير متوفر'}.`
+  )
+  .join('\n')}
+تفضيل المستخدم: ${preferences.budget || 'غير محدد'}.
+اكتب توصية موجزة وصادقة باللغة العربية بناءً فقط على البيانات الحقيقية أعلاه دون افتراض معلومات غير موجودة.`
+      : `You are a factual tourism assistant for Syria. Never invent numbers or facts that are marked as "Not available".
+Destinations to compare:
+${evaluatedPlaces
+  .map(
+    (p, idx) =>
+      `${idx + 1}. ${p.nameEn} (${p.cityEn || 'Not available'}) - Category: ${p.categoryEn}, Rating: ${p.rating ?? 'Not available'}, Distance: ${p.distanceKm !== null ? `${p.distanceKm} km` : 'Not available'}, Ticket Price: ${p.ticketPrice !== null ? `$${p.ticketPrice}` : 'Not available'}.`
+  )
+  .join('\n')}
+User preference: ${preferences.budget || 'Not specified'}.
+Write a concise, honest recommendation in English strictly based on the real data provided above without fabricating missing details.`;
 
   let aiExplanation = '';
-
-  if (cohere) {
-    try {
-      const prompt =
-        resolvedLang === 'ar'
-          ? `أنت المساعد الذكي لنظام السياحة الذكي في سوريا (Smart Tourism Syria AI Engine).
-لديك قائمة بالوجهات السياحية السورية التي قارنها النظام:
-${evaluatedPlaces
-  .map(
-    (p, idx) =>
-      `${idx + 1}. ${p.nameAr} (${p.cityAr}) - التقييم: ${p.rating}/5، المسافة: ${p.distanceKm} كم، حالة المرور: ${p.trafficLevel}، زمن الوصول: ${p.estimatedMinutes} دقيقة، فئة السعر: ${p.priceRange}.`
-  )
-  .join('\n')}
-تفضيل المستخدم: ${preferences.budget || 'أفضل تجربة بأقل ازدحام'}.
-الوجهة الأعلى ترشيحاً هي: "${bestPlace.nameAr}" في ${bestPlace.cityAr}.
-اكتب تقريراً سياحياً ذكياً وموجزاً في فقرتين باللغة العربية يشرح سبب ترشيح هذه الوجهة السورية تحديداً، مع التركيز على المرور والقيمة والتقييم وأفضل وقت للزيارة.`
-          : `You are the Smart Tourism Syria AI Assistant.
-Here are the Syrian destinations compared by the system:
-${evaluatedPlaces
-  .map(
-    (p, idx) =>
-      `${idx + 1}. ${p.nameEn} (${p.cityEn}) - Rating: ${p.rating}/5, Distance: ${p.distanceKm} km, Traffic: ${p.trafficLevel}, ETA: ${p.estimatedMinutes} min, Price Tier: ${p.priceRange}.`
-  )
-  .join('\n')}
-User preference: ${preferences.budget || 'Best experience with smooth traffic'}.
-Top ranked destination: "${bestPlace.nameEn}" in ${bestPlace.cityEn}.
-Write a concise, engaging 2-paragraph recommendation in English explaining why this Syrian destination is the #1 choice based on traffic flow, rating, value, and best visiting time.`;
-
-      const response = await cohere.chat({
-        message: prompt,
-        temperature: 0.7,
-      });
-
-      aiExplanation = response.text?.trim() || '';
-    } catch (error) {
-      console.warn('⚠️ Cohere API call failed, falling back to heuristic explanation:', error.message);
-    }
+  try {
+    const response = await cohere.chat({
+      message: prompt,
+      temperature: 0.4,
+    });
+    aiExplanation = response.text?.trim() || '';
+  } catch (error) {
+    throw new ApiError(
+      resolvedLang === 'ar'
+        ? `فشل الاتصال بخدمة Cohere AI: ${error.message}`
+        : `Cohere AI request failed: ${error.message}`,
+      502
+    );
   }
 
-  const finalExplanation = aiExplanation || (resolvedLang === 'ar' ? fallbackAr : fallbackEn);
+  if (!aiExplanation) {
+    throw new ApiError(
+      resolvedLang === 'ar'
+        ? 'لم تُرجع خدمة Cohere AI أي إجابة.'
+        : 'Cohere AI returned an empty response.',
+      502
+    );
+  }
 
   return {
     recommendedPlace: bestPlace,
-    explanation: finalExplanation,
-    explanationEn: resolvedLang === 'en' ? finalExplanation : fallbackEn,
-    explanationAr: resolvedLang === 'ar' ? finalExplanation : fallbackAr,
+    explanation: aiExplanation,
+    explanationEn: resolvedLang === 'en' ? aiExplanation : '',
+    explanationAr: resolvedLang === 'ar' ? aiExplanation : '',
     rankedPlaces: evaluatedPlaces,
     evaluatedAt: new Date(),
   };
